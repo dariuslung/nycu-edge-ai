@@ -127,17 +127,15 @@ average                  92.19         72.81              86.36             61.5
 
 ### Question 2.6 (8 points)
 
-1. *(2 points)* Table printed by `python part2/show_results.py` with your four runs:
+1. *(2 points)* Table printed by `python part2/show_results.py` with your four runs (RULER 4K, 64 examples, string match, %; the same numbers as the printed table, laid out as a Markdown table so that the six columns fit the page):
 
-```text
-RULER 4K, 64 examples (string match, %)
-               no_press (0.00)  knorm (0.50)  my_keydiff (0.50)  my_snapkv (0.50)  my_keydiff (0.50, aware)  my_snapkv (0.50, aware)
-fwe                      93.75         87.50              85.42             87.50                     81.25                    87.50
-niah_single_2           100.00         68.75             100.00             50.00                    100.00                   100.00
-qa_1                     87.50         50.00              75.00             87.50                     81.25                    87.50
-vt                       87.50         85.00              85.00             21.25                     83.75                    63.75
-average                  92.19         72.81              86.36             61.56                     86.56                    84.69
-```
+| | no_press (0.00) | knorm (0.50) | my_keydiff (0.50) | my_snapkv (0.50) | my_keydiff (0.50, aware) | my_snapkv (0.50, aware) |
+|---|---|---|---|---|---|---|
+| fwe | 93.75 | 87.50 | 85.42 | 87.50 | 81.25 | 87.50 |
+| niah_single_2 | 100.00 | 68.75 | 100.00 | 50.00 | 100.00 | 100.00 |
+| qa_1 | 87.50 | 50.00 | 75.00 | 87.50 | 81.25 | 87.50 |
+| vt | 87.50 | 85.00 | 85.00 | 21.25 | 83.75 | 63.75 |
+| average | 92.19 | 72.81 | 86.36 | 61.56 | 86.56 | 84.69 |
 
 2. *(3 points)* Which press gains more from seeing the question, and why, from how each press scores the tokens:
 
