@@ -149,6 +149,58 @@ average                  92.19         72.81              86.36             61.5
 
 ---
 
-## Part 3: Survey of [short name of the method] (35 points)
+## Part 3: Survey of KVTC (KV Cache Transform Coding) (35 points)
 
-(to be written)
+**Paper**: KV Cache Transform Coding for Compact Storage in LLM Inference, Konrad Staniszewski and Adrian Łańcucki (NVIDIA, University of Warsaw), ICLR 2026
+
+**Link**: https://arxiv.org/pdf/2511.01815
+
+**Type**: combination of low-rank projection (PCA), quantization and lossless entropy coding, aimed at storing / offloading the cache between inference phases (called kvtc below)
+
+### 3.2 Summary
+
+#### 3.2.1 Why this paper
+
+I found it by asking Gemini (an AI search assistant) for a recent KV cache compression paper from a top conference; it recommended this ICLR 2026 paper. I then read the full paper myself, and the numbers below are taken from its tables. I chose to keep it because it attacks a different problem from Part 2: not which tokens to evict inside the GPU, but how to store a cache compactly between conversation turns. It also combines two techniques from the lectures (low-rank projection and quantization) with a classic codec idea, so I can compare it with both KIVI and the eviction presses of Part 2.
+
+#### 3.2.2 Where the saving comes from
+
+It reduces the bits per stored value (p) and the effective feature dimension (d_h): trailing PCA components get 0 bits, and a lossless DEFLATE pass adds about 1.23x on average (Section 4.1). The number of tokens L is not reduced; only the 4 first (sink) and the last 128 tokens are kept uncompressed (Section 2). The cache is compressed between inference phases, and "during decoding, the model operates on decompressed KV caches" (Section 3), so it saves GPU memory or transfer bandwidth for *stored* caches, not the working memory during attention. In the main setting (Llama 3.1 8B, kvtc16x) the real compression is 18-22x relative to 16 bit (Table 2).
+
+#### 3.2.3 Method
+
+Calibration (once per model and target ratio): the key (and value) caches of a calibration set are collected, the rotary embedding is undone, and the keys of all l layers and h heads at a token position are concatenated into a row of C in R^(n x p), p = l h d_head. The PCA basis comes from SVD(C - mu) = U S V^T, and X is decorrelated as D = (X - mu) V, reconstructed as X ~ D V^T + mu (Eqs. 2-3). Each principal component i gets a bit width q_i, found by dynamic programming that minimizes ||D - D_q||_F^2 under a bit budget (Eqs. 4-5; Frobenius norm is preserved by the orthonormal V). Groups of {1, 16, 64, 256, 1024} neighbouring components share a 16-bit shift and scale, and many trailing components get 0 bits (Figure 6). The quantized symbols are packed and compressed with DEFLATE on the GPU (nvCOMP). Decompression reverses the steps. The motivating observation is that, after an orthogonal alignment, key heads are very similar (Figure 3), so the whole cache has low-rank structure that a single basis can capture.
+
+#### 3.2.4 Assumptions
+
+- Query-agnostic: it never sees the question; it compresses the cache of whatever text was processed.
+- Needs calibration data (about 200K tokens, a 1:1 mix of 1-8K and 8-32K token documents) but no training of the model and no change to its weights or attention; the 10-minute calibration is reported for a 12B model on an H100 (Section 3, Section 5).
+- Needs the stored PCA matrices of the model, 2.4% to 8.7% of its parameters (Table 21, Appendix B.14), and a GPU codec path (nvCOMP DEFLATE). It needs no new attention kernel, because attention runs on the decompressed cache.
+
+#### 3.2.5 Experiments and fairness
+
+Models: Llama 3.1 8B, MN-Minitron 8B, Mistral NeMo 12B (Table 2), R1-distilled Qwen 2.5 1.5B/7B (Table 3), Llama 3.3 70B (Table 4). Benchmarks: GSM8K, MMLU, Qasper, LITM, RULER-VT, AIME24/25, LiveCodeBench, MATH-500, NIAH. Baselines: GEAR, KIVI, FP8, H2O, TOVA, xKV and DMS. Main result (Llama 3.1 8B, Table 2): kvtc16x at 18-22x compression gets GSM8K 56.9, MMLU 60.1, Qasper 40.7, LITM 99.3 and RULER-VT 99.1 versus vanilla 56.8, 60.5, 40.4, 99.4 and 99.8, all within 1 point; KIVI-2bit (5x) gets LITM 88.8 and H2O (8x) gets LITM 20.2.
+
+Fairness: the comparison is mostly fair and, if anything, conservative for kvtc: all methods run on the same models in the same simulated multi-turn protocol, and kvtc is compared at a *higher* ratio than GEAR and KIVI (5x) and H2O/TOVA (8x) [Own, from the CR row of Table 2]. Weak points [Own]: the ratio is computed only over the compressed tokens, not counting the 128-token window (Section 4) or the PCA matrices; xKV compresses only the prefill and is compared on that basis; H2O and TOVA were designed for online decoding, not for storage, so they are not the natural competitor. Most results are one setting per benchmark with no query-aware / query-agnostic distinction (all are query-agnostic).
+
+#### 3.2.6 Comparison with methods from the course
+
+- C1 [Authors]: against KIVI and KVQuant (Section 6): they quantize in the original key/value space (per channel for keys, per token for values); kvtc applies a KIVI-style uniform quantizer after the PCA transform, with DP bit allocation. In Table 2, KIVI-2bit (5x) loses 10.6 points on LITM (88.8 vs 99.4) where kvtc16x (18-22x) loses 0.1.
+- C2 [Own]: against my `MySnapKVPress` / `MyKeyDiffPress` (Part 2): they evict tokens (reduce L) inside the GPU during prefill and shrink the working memory and the attention cost at decode time; kvtc keeps all tokens and decodes on the decompressed cache. For a single long prompt that must fit in GPU memory, eviction is the tool; for caches that wait for the next turn, kvtc is. SnapKV is query-aware only if the question is in its window, kvtc never is.
+- C3 [Authors]: the authors say that kvtc does not change the cache structure and is directly compatible with token eviction (Section 5), so the two could be stacked.
+
+#### 3.2.7 Strengths and weaknesses
+
+- S1 [Authors]: keeps accuracy within 1 point of vanilla at about 20x (Table 2, three 8-12B models), and a 16x cache cuts time-to-first-token up to 8x compared with recomputation (Table 5: 380 ms against 3098 ms, batch 8, 8K context, Mistral NeMo 12B on an H100).
+- S2 [Own]: the PCA basis and bit allocation are fitted once per model, with no per-prompt SVD (unlike xKV, per the paper's introduction) and no change to the model, so it is easy to put behind a cache store.
+- W1 [Authors]: not an online decoding method; compression takes 379 ms and decompression 267 ms at batch 8 and 8K context (Table 5), and in the vLLM test only the host-memory copy is compressed, not the GPU HBM copy, because that is "more involved" (Appendix B.16).
+- W2 [Own]: the overhead is a real cost when memory is not the bottleneck: with 10 concurrent vLLM clients kvtc16x makes the response slower than vanilla (24.2 s vs 21.4 s, TTFT 4.5 s vs 3.4 s; Table 22) and only pays off from 12 clients, when the vanilla cache no longer fits (155.7 s vs 27.9 s).
+- W3 [Own]: the PCA matrices cost 8.7% of the parameters of Llama 3.1 8B (328M, Table 21), and the calibration is per model and per target ratio, so serving many models multiplies this storage; I did not find this cost included in the reported compression ratios. The paper's only vLLM evidence is the simplified LMCache experiment of Appendix B.16, so I can not say from the paper that vLLM or SGLang support it in general.
+
+#### 3.2.8 Your rating
+
+4 / 5. A clear, well-evaluated idea with strong results on three model families and a useful, honest latency analysis, and it solves a real serving problem (cache retention and transfer). I take one point off because it does not reduce the working memory during decoding, the overhead hurts when memory is plentiful (Table 22), and the evidence for integration in real serving frameworks is a simplified experiment.
+
+### References
+
+1. K. Staniszewski and A. Łańcucki. KV Cache Transform Coding for Compact Storage in LLM Inference. ICLR 2026. https://arxiv.org/abs/2511.01815
