@@ -1,0 +1,14 @@
+{
+    "fwe": {
+        "string_match": 87.5
+    },
+    "niah_single_2": {
+        "string_match": 68.75
+    },
+    "qa_1": {
+        "string_match": 50.0
+    },
+    "vt": {
+        "string_match": 85.0
+    }
+}
